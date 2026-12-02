@@ -12,6 +12,9 @@
         <i>{{ connection.permissionId }}</i>
         <br />
         <span>Status: <b>{{ connection.status }}</b></span>
+        <br />
+        <!-- Εμφανίζει την τελευταία μέτρηση για το συγκεκριμένο permissionId (ή μένει κενό αν δεν υπάρχει) -->
+        <span>{{ latestReadings().get(connection.permissionId) }}</span>
       </li>
     }
   </ul>

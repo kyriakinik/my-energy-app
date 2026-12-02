@@ -220,3 +220,85 @@
 - [x] Λήψη του Server-Sent Event από το backend και αποθήκευση της νέας εγγραφής στην PostgreSQL (`tutorial`).
 - [x] Εμφάνιση της σύνδεσης στην οθόνη του χρήστη με έγκυρο `permissionId` και `Status: CREATED`.
 - [x] Version Control: Αποθήκευση και συγχρονισμός όλων των αλλαγών της ημέρας στο GitHub.
+
+
+---
+
+## Day 7 — Persistence & Raw Data Exploration (Αποθήκευση & Ανάλυση Ενεργειακών Δεδομένων)
+
+### 1. Τι πετύχαμε σήμερα (Checkpoints):
+- Ενεργοποιήσαμε την εκπομπή ακατέργαστων ενεργειακών δεδομένων (Raw Data) από το EDDIE.
+- Εξερευνήσαμε τη δομή των εισερχόμενων μηνυμάτων (κοινό περίβλημα metadata + ειδικό `rawPayload` ανά connector).
+- Μοντελοποιήσαμε τα μηνύματα του Simulation connector και δημιουργήσαμε το persistence layer (`MeterReading`, `MeterReadingRepository`, `MeterReadingService`) για την αποθήκευση ωριαίων μετρήσεων στην PostgreSQL.
+- Εκθέσαμε προστατευμένο REST endpoint (`GET /api/readings/latest`) και εμφανίσαμε την πιο πρόσφατη μέτρηση ανά σύνδεση στο Angular UI.
+
+---
+
+### 2. Αρχιτεκτονική Επισκόπηση & Ροή Δεδομένων
+
+```text
+[ EDDIE Framework Service ] (port 8080/9090)
+       │
+       │ 1. Εκπομπή SSE: RawDataMessage (metadata + JSON rawPayload)
+       ▼    στο /outbound-connectors/rest/agnostic/raw-data-messages
+[ Spring Boot Backend ] (port 8082)
+       │
+       │ 2. EddieRestClient: Λήψη του SSE stream μέσω WebClient (Flux<RawDataMessage>)
+       │ 3. MeterReadingService: Parsing του rawPayload (ObjectMapper -> SimulationMeterReading)
+       │    & υπολογισμός timestamp κάθε μέτρησης (startDateTime + step * meteringInterval)
+       │ 4. MeterReadingRepository: Μαζική αποθήκευση (saveAll)
+       ▼
+[ PostgreSQL Database ] (port 5432 - DB: tutorial, Table: meter_reading)
+       │
+       ▲ 5. HTTP GET /api/readings/latest (με Bearer JWT Token -> jwt.getSubject())
+       │    Query: SELECT DISTINCT ON (permission_id) ... ORDER BY permission_id, timestamp DESC
+       │
+[ Angular Frontend ] (port 4200)
+       └─► Ενημέρωση signal latestReadings (Map<permissionId, κείμενο>) & προβολή στο app.html
+```
+
+---
+
+### 3. Βασικές Έννοιες & Θεωρία (EDDIE, Java & SQL)
+
+* **Raw Data (`rawPayload` vs Metadata):**
+  * Τα εισερχόμενα μηνύματα έχουν σταθερά **metadata** (`permissionId`, `connectionId`, `dataNeedId`, `dataSourceInformation`, `timestamp`) ανεξαρτήτως χώρας, ενώ το **`rawPayload`** περιέχει τη μορφή δεδομένων του εκάστοτε παρόχου/connector (π.χ. Simulation, Enedis, EDA). Σε επόμενο βήμα (Day 10) θα δούμε το τυποποιημένο CIM format.
+* **ISO 8601 Duration (`Duration.parse`):**
+  * Το διάστημα μεταξύ μετρήσεων (`meteringInterval`, π.χ. `PT1H` = 1 ώρα) μετατρέπεται σε Java `Duration` για τον υπολογισμό της ακριβούς ώρας (`Instant`) κάθε μέτρησης.
+* **Σύνθετο Πρωτεύον Κλειδί (`@EmbeddedId` & `@Embeddable`):**
+  * Στην οντότητα `MeterReading` χρησιμοποιούμε ως πρωτεύον κλειδί τον συνδυασμό `(permissionId, timestamp)` αντί για τυχαίο UUID. Έτσι αποφεύγονται διπλές εγγραφές για την ίδια ώρα και διατηρείται μικρότερο το μέγεθος κάθε γραμμής στη βάση.
+* **`BigDecimal` & `Instant`:**
+  * Το `BigDecimal` αποθηκεύει ποσότητες ενέργειας χωρίς σφάλματα στρογγυλοποίησης δεκαδικών, ενώ το `Instant` αποθηκεύει την ακριβή χρονική στιγμή σε UTC.
+* **Jackson `ObjectMapper` (`tools.jackson.*` στο Spring Boot 4):**
+  * Μετατρέπει το JSON string του `rawPayload` σε Java Record (`SimulationMeterReading`).
+* **Native PostgreSQL Query (`@Query(..., nativeQuery = true)`):**
+  * Η χρήση του `SELECT DISTINCT ON (permission_id)` με `ORDER BY permission_id, timestamp DESC` επιστρέφει αποδοτικά μόνο την πιο πρόσφατη μέτρηση για κάθε άδεια του χρήστη.
+
+---
+
+### 4. Τεχνικά Βήματα Υλοποίησης
+
+#### Α. Υποδομή (`.env`)
+* Προσθήκη `EDDIE_RAW_DATA_OUTPUT_ENABLED=true` και επανεκκίνηση του Docker stack (`docker compose down` / `docker compose up -d`).
+
+#### Β. Backend (`backend/src/main/java/energy/eddie/tutorial/backend/`)
+* **`RawDataMessage.java`:** Java Record DTO για το εξωτερικό μήνυμα SSE και τα `DataSourceInformation`.
+* **`SimulationMeterReading.java`:** Java Record DTO για την αποσειριοποίηση του `rawPayload` του Simulation connector (`startDateTime`, `meteringInterval`, `measurements`).
+* **`EddieRestClient.java`:** Προσθήκη της μεθόδου `rawDataMessages(Consumer<RawDataMessage>)` για σύνδεση SSE στο `/agnostic/raw-data-messages`.
+* **`MeterReading.java`:** JPA Entity με `@EmbeddedId` record `Id(permissionId, timestamp)`, `userId`, `quantity` (`BigDecimal`) και public getters για απευθείας JSON serialization.
+* **`MeterReadingRepository.java`:** Interface `JpaRepository<MeterReading, MeterReading.Id>` με native SQL μέθοδο `findLatestPerPermission(@Param("userId") String userId)`.
+* **`MeterReadingService.java`:** `@PostConstruct` listener που επεξεργάζεται μηνύματα με `regionConnectorId == "sim"` και αποθηκεύει τις μετρήσεις με `saveAll()`, καθώς και μέθοδος `findLatestPerPermission(String userId)`.
+* **`MeterReadingController.java`:** REST Controller με CORS (`http://localhost:4200`) και endpoint `GET /api/readings/latest` που αντλεί το `jwt.getSubject()`.
+
+#### Γ. Frontend (`frontend/src/app/`)
+* **`app.ts`:** Προσθήκη signal `latestReadings` (`Map<string, string>`) και ασύγχρονης μεθόδου `updateLatestReadings()` που καλεί το `/api/readings/latest` με Bearer JWT token.
+* **`app.html`:** Προσθήκη εμφάνισης της τελευταίας μέτρησης κάτω από κάθε σύνδεση μέσω `latestReadings().get(connection.permissionId)`.
+
+---
+
+### 5. Επιβεβαίωση Checkpoints (Day 7)
+- [x] Ενεργοποίηση `EDDIE_RAW_DATA_OUTPUT_ENABLED=true` και επαλήθευση raw data μέσω `curl.exe` στη θύρα 9090.
+- [x] Αποθήκευση 24 ωριαίων μετρήσεων στον πίνακα `meter_reading` της PostgreSQL (`tutorial`).
+- [x] Επιτυχής ανάκτηση της πιο πρόσφατης μέτρησης μέσω `GET /api/readings/latest` με έλεγχο ταυτότητας Keycloak JWT.
+- [x] Προβολή της γραμμής `Latest reading on ...` κάτω από τη σύνδεση στο Angular UI (`http://localhost:4200`).
+- [x] Version Control: Αποθήκευση και συγχρονισμός όλων των αλλαγών της ημέρας στο GitHub.
