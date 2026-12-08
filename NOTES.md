@@ -385,3 +385,76 @@
 - [x] Δημιουργία Contact Point (`Mailpit Email`) και custom Alert Rule (`EDDIE Simulation Running`) στο Grafana.
 - [x] Πυροδότηση του alert μέσω `Run Scenario` στον Simulation connector (`http://localhost:8080/demo`) και επιτυχής λήψη του email `[FIRING:1] EDDIE Simulation Running Alerts` στο Mailpit.
 - [x] Version Control: Αποθήκευση και συγχρονισμός όλων των αλλαγών της ημέρας στο GitHub.
+
+---
+
+## Day 10 — Client Libraries & Versioning (Επίσημη Βιβλιοθήκη CIM & Ενιαία Μορφή Δεδομένων)
+
+### 1. Τι πετύχαμε σήμερα (Checkpoints):
+- Προσθέσαμε την επίσημη βιβλιοθήκη του EDDIE (**`energy.eddie:cim:3.8.0`**) στο `build.gradle` του Spring Boot backend.
+- Αντικαταστήσαμε το raw data stream (`/agnostic/raw-data-messages`) στο `EddieRestClient` με το τυποποιημένο **CIM v1.04** stream (`/cim_1_04/validated-historical-data-md`) χρησιμοποιώντας το μοντέλο `VHDEnvelope`.
+- Ενημερώσαμε το `MeterReadingService` ώστε να επεξεργάζεται την τυποποιημένη ιεραρχία CIM (`MarketDocument → TimeSeries → Periods → Points`) χωρίς custom JSON parsing (`ObjectMapper`) και χωρίς εξάρτηση από τον Simulation connector (`regionConnectorId == "sim"`).
+- Διαγράψαμε τα παλιά raw DTOs (`RawDataMessage.java`, `SimulationMeterReading.java`) και επιβεβαιώσαμε end-to-end την αποθήκευση και εμφάνιση νέας μέτρησης (`Status: FULFILLED`) στο Angular UI.
+
+---
+
+### 2. Αρχιτεκτονική Επισκόπηση & Ροή Δεδομένων
+
+```text
+[ EDDIE Framework Service ] (port 8080/9090)
+       │
+       │ 1. Εκπομπή SSE: VHDEnvelope (τυποποιημένο CIM v1.04)
+       ▼    στο /outbound-connectors/rest/cim_1_04/validated-historical-data-md
+[ Spring Boot Backend ] (port 8082 + library energy.eddie:cim:3.8.0)
+       │
+       │ 2. EddieRestClient.validatedHistoricalData(): Flux<VHDEnvelope>
+       │ 3. MeterReadingService.handleValidatedHistoricalData():
+       │    - Metadata header -> connectionId (userId), permissionId
+       │    - MarketDocument -> TimeSeries -> Periods (start, resolution) -> Points (position, quantity)
+       │    - timestamp = start + duration * (position - 1)
+       │ 4. MeterReadingRepository.saveAll(meterReadings)
+       ▼
+[ PostgreSQL Database ] (port 5432 - DB: tutorial, Table: meter_reading)
+       │
+       ▲ 5. HTTP GET /api/readings/latest (Bearer JWT)
+       │
+[ Angular Frontend ] (port 4200) -> Προβολή σύνδεσης (FULFILLED) & τελευταίας μέτρησης (Wh)
+```
+
+---
+
+### 3. Βασικές Έννοιες & Θεωρία (CIM, Client Libraries & Versioning)
+
+* **Raw Data vs CIM (Common Information Model):**
+  * Με τα **Raw Data** (Day 7), κάθε χώρα/πάροχος έχει διαφορετική δομή payload, οπότε απαιτείται ξεχωριστό DTO και parser ανά region connector.
+  * Με το **CIM**, το EDDIE μεταφράζει όλα τα εθνικά δεδομένα σε **ένα ενιαίο ευρωπαϊκό πρότυπο** (`VHDEnvelope`). Έτσι ο ίδιος ακριβώς κώδικας backend λειτουργεί για οποιαδήποτε χώρα/connector.
+* **EDDIE Client Library (`energy.eddie:cim`):**
+  * Επίσημο πακέτο Maven/Gradle που παρέχει έτοιμες Java κλάσεις για όλα τα υποστηριζόμενα CIM και agnostic μηνύματα του EDDIE, μειώνοντας τον custom κώδικα και τα σφάλματα deserialization.
+* **Ανεξάρτητο Versioning (Semantic Versioning):**
+  * Οι εκδόσεις του CIM είναι ανεξάρτητες από την έκδοση του EDDIE framework. Η έκδοση στο Java package (`energy.eddie.cim.v1_04.vhd.VHDEnvelope`) πρέπει να **ταιριάζει ακριβώς** με την έκδοση του REST/SSE endpoint (`/cim_1_04/validated-historical-data-md`).
+* **Ιεραρχία Εγγράφου `VHDEnvelope` (Validated Historical Data):**
+  * **Header Metadata:** `connectionId` (Keycloak User ID) & `permissionId`.
+  * **`TimeSeries` → `Period`:** Περιέχει ώρα έναρξης (`start`) και ανάλυση/διάστημα (`resolution`, π.χ. `PT15M` ή `PT1H`).
+  * **`Point`:** Περιέχει τη θέση (`position`, ξεκινώντας από 1) και την ποσότητα ενέργειας (`quantity` ως `BigDecimal`). Το ακριβές timestamp προκύπτει από `start + duration * (position - 1)`.
+
+---
+
+### 4. Τεχνικά Βήματα Υλοποίησης
+
+#### Α. Dependencies (`backend/build.gradle`)
+* Προσθήκη της επίσημης βιβλιοθήκης CIM:
+  * `implementation 'energy.eddie:cim:3.8.0'`
+
+#### Β. Backend (`backend/src/main/java/energy/eddie/tutorial/backend/`)
+* **`EddieRestClient.java`:** Αντικατάσταση της `rawDataMessages(...)` με τη `validatedHistoricalData(Consumer<VHDEnvelope> consumer)` στο endpoint `/cim_1_04/validated-historical-data-md`.
+* **`MeterReadingService.java`:** Αφαίρεση του `ObjectMapper` και του φίλτρου `regionConnectorId == "sim"`. Προσθήκη της μεθόδου `handleValidatedHistoricalData(VHDEnvelope message)` που διατρέχει `TimeSeries → Periods → Points` και αποθηκεύει μαζικά μέσω `repository.saveAll(...)`.
+* **Καθαρισμός (Cleanup):** Διαγραφή των παρωχημένων DTO αρχείων `RawDataMessage.java` και `SimulationMeterReading.java`.
+
+---
+
+### 5. Επιβεβαίωση Checkpoints (Day 10)
+- [x] Προσθήκη `energy.eddie:cim:3.8.0` στο `build.gradle` και επιτυχές build/εκκίνηση του Spring Boot 4 backend (`./gradlew bootRun`).
+- [x] Μετάβαση από Raw Data σε τυποποιημένο CIM v1.04 (`VHDEnvelope`) στα `EddieRestClient` και `MeterReadingService`.
+- [x] Διαγραφή των παλιών αρχείων `RawDataMessage.java` και `SimulationMeterReading.java`.
+- [x] Εκτέλεση νέας ροής στον Simulation connector και επιβεβαίωση εμφάνισης της νέας σύνδεσης (`FULFILLED`) και της μέτρησης (`Latest reading on ...`) στο Angular UI χωρίς σφάλματα.
+- [x] Version Control: Αποθήκευση και συγχρονισμός όλων των αλλαγών της ημέρας στο GitHub.

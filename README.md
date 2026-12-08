@@ -29,7 +29,7 @@
 +------------------------------------+-------------------------------------+
 |                     Backend (Spring Boot 4)                              |
 |  - OAuth2 Resource Server (JWT verification μέσω Keycloak)               |
-|  - Reactive WebClient (Server-Sent Events streaming από το EDDIE)        |
+|  - Reactive WebClient (SSE streaming: Status & CIM v1.04 VHDEnvelope)    |
 |  - Spring Data JPA (UserConnection & MeterReading persistence)           |
 |  - REST APIs (/api/me, /api/connections, /api/readings/latest)           |
 +------------------------------------+-------------------------------------+
@@ -73,6 +73,10 @@
   - Ενσωμάτωση του **Grafana LGTM stack** (`grafana/otel-lgtm`) στο Docker Compose για συλλογή και προβολή logs (Loki), metrics (Mimir) και traces (Tempo).
   - Ενεργοποίηση **OpenTelemetry (OTLP)** και δομημένης καταγραφής **ECS** στο EDDIE μέσω `.env`.
   - Προσθήκη τοπικού SMTP server **Mailpit** (`axllent/mailpit`) και υλοποίηση **Contact Point** & **Alert Rule** (`EDDIE Simulation Running`) με LogQL query και επιβεβαίωση λήψης alert email.
+- [x] **Day 10 — Client Libraries & Versioning**:
+  - Προσθήκη της επίσημης βιβλιοθήκης **`energy.eddie:cim:3.8.0`** στο `build.gradle`.
+  - Μετάβαση από Raw Data σε τυποποιημένο **CIM v1.04** (`VHDEnvelope`) στο `EddieRestClient` (`/cim_1_04/validated-historical-data-md`) και στο `MeterReadingService` (`TimeSeries → Periods → Points`).
+  - Αφαίρεση custom raw DTOs (`RawDataMessage`, `SimulationMeterReading`), καθιστώντας την εφαρμογή συμβατή με οποιονδήποτε ευρωπαϊκό region connector.
 
 ---
 
@@ -108,7 +112,7 @@ npm start
 ---
 
 ## 📚 Τεχνολογίες & Πρότυπα
-* **Data Space Protocols**: EDDIE Framework, IEC Common Information Model (CIM)
+* **Data Space Protocols**: EDDIE Framework, IEC Common Information Model (CIM v1.04 / `energy.eddie:cim`)
 * **Security & Auth**: OAuth 2.0, OpenID Connect (OIDC), JWT, Keycloak
 * **Backend**: Java 21, Spring Boot 4, Spring Security, Spring Data JPA, Reactive WebClient, Hibernate, PostgreSQL
 * **Frontend**: TypeScript, Angular 19+ (Signals), HTML5 Custom Web Components
