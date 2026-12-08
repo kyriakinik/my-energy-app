@@ -22,15 +22,16 @@
 |                        Frontend (Angular 19+)                            |
 |  - Keycloak JS (OAuth2 / OIDC Login)                                     |
 |  - EDDIE Connect Button (<eddie-connect-button> Web Component)           |
-|  - Προβολή ενεργών συνδέσεων χρήστη σε πραγματικό χρόνο                  |
+|  - Προβολή ενεργών συνδέσεων χρήστη & τελευταίας μέτρησης κατανάλωσης    |
 +------------------------------------+-------------------------------------+
                                      |
                                      v
 +------------------------------------+-------------------------------------+
-|                     Backend (Spring Boot 3)                              |
+|                     Backend (Spring Boot 4)                              |
 |  - OAuth2 Resource Server (JWT verification μέσω Keycloak)               |
 |  - Reactive WebClient (Server-Sent Events streaming από το EDDIE)        |
-|  - Spring Data JPA / REST APIs (/api/me, /api/connections)               |
+|  - Spring Data JPA (UserConnection & MeterReading persistence)           |
+|  - REST APIs (/api/me, /api/connections, /api/readings/latest)           |
 +------------------------------------+-------------------------------------+
                                      |
                                      v
@@ -38,9 +39,11 @@
 |                 Docker Infrastructure & Data Space Services              |
 |  - EDDIE Framework (ghcr.io/eddie-energy/eddie)                          |
 |  - Keycloak IAM (Identity & Access Management, Port 8888)                |
-|  - PostgreSQL 17 (Bases: eddie & tutorial, Port 5432)                    |
+|  - PostgreSQL 17 (Databases: eddie & tutorial, Port 5432)                |
 |  - Apache Kafka (Event Streaming, Port 9092/9094)                        |
-|  - RabbitMQ 4 (AMQP Message Broker & Management UI, Port 5672/15672)    |
+|  - RabbitMQ 4 (AMQP Message Broker & Management UI, Port 5672/15672)     |
+|  - Grafana LGTM (OpenTelemetry, Loki, Mimir, Tempo, Grafana, Port 3000)  |
+|  - Mailpit (Local SMTP Server & Alert Web Inbox, Port 8025)              |
 +--------------------------------------------------------------------------+
 ```
 
@@ -61,6 +64,15 @@
   - Ανάπτυξη Persistence Layer στο Backend (Entity `UserConnection`, Spring Data `UserConnectionRepository`).
   - Υλοποίηση streaming πραγματικού χρόνου (Server-Sent Events) με `WebClient` και Java Record `ConnectionStatusMessage`.
   - Εμπλουτισμός του Angular UI με αυτόματη φόρτωση και προβολή των ενεργών συνδέσεων (`CREATED`).
+- [x] **Day 7 — Persistence & Raw Data Exploration**:
+  - Ενεργοποίηση εκπομπής ανεπεξέργαστων ενεργειακών δεδομένων (`EDDIE_RAW_DATA_OUTPUT_ENABLED=true`) και εξερεύνηση της δομής `rawPayload`.
+  - Κατανάλωση SSE stream από το `/agnostic/raw-data-messages` μέσω `EddieRestClient` (`RawDataMessage`, `SimulationMeterReading`).
+  - Δημιουργία JPA Entity `MeterReading` με σύνθετο πρωτεύον κλειδί `(permissionId, timestamp)`, `MeterReadingRepository` με native PostgreSQL query (`SELECT DISTINCT ON`), `MeterReadingService` και `MeterReadingController` (`GET /api/readings/latest`).
+  - Προβολή της τελευταίας μέτρησης κατανάλωσης ανά σύνδεση στο Angular UI μέσω reactive signal (`Map`).
+- [x] **Day 9 — Observability & Logging**:
+  - Ενσωμάτωση του **Grafana LGTM stack** (`grafana/otel-lgtm`) στο Docker Compose για συλλογή και προβολή logs (Loki), metrics (Mimir) και traces (Tempo).
+  - Ενεργοποίηση **OpenTelemetry (OTLP)** και δομημένης καταγραφής **ECS** στο EDDIE μέσω `.env`.
+  - Προσθήκη τοπικού SMTP server **Mailpit** (`axllent/mailpit`) και υλοποίηση **Contact Point** & **Alert Rule** (`EDDIE Simulation Running`) με LogQL query και επιβεβαίωση λήψης alert email.
 
 ---
 
@@ -76,6 +88,8 @@ docker compose up -d
 * EDDIE REST APIs: http://localhost:9090
 * Keycloak Admin: http://localhost:8888 (admin / admin)
 * RabbitMQ Console: http://localhost:15672 (guest / guest)
+* Grafana (Observability & Alerts): http://localhost:3000 (admin / admin)
+* Mailpit (Alert Email Inbox): http://localhost:8025
 
 ### 2. Εκκίνηση Backend (Spring Boot)
 ```powershell
@@ -89,14 +103,15 @@ cd backend
 cd frontend
 npm start
 ```
-*Η εφαρμογή είναι διαθέσιμη στο http://localhost:4200 με αυτόματη ανακατεύθυνση στο Keycloak για είσοδο.*
+*Η εφαρμογή είναι διαθέσιμη στο http://localhost:4200 με αυτόματη ανακατεύθυνση στο Keycloak για είσοδο (`eddie` / `eddie`).*
 
 ---
 
 ## 📚 Τεχνολογίες & Πρότυπα
 * **Data Space Protocols**: EDDIE Framework, IEC Common Information Model (CIM)
 * **Security & Auth**: OAuth 2.0, OpenID Connect (OIDC), JWT, Keycloak
-* **Backend**: Java 21, Spring Boot 3, Spring Security, Spring Data JPA, Reactive WebClient, Hibernate, PostgreSQL
-* **Frontend**: TypeScript, Angular 19+, HTML5 Custom Web Components (SSE Data Binding)
-* **Message Brokers**: Apache Kafka, RabbitMQ (AMQP 1.0)
+* **Backend**: Java 21, Spring Boot 4, Spring Security, Spring Data JPA, Reactive WebClient, Hibernate, PostgreSQL
+* **Frontend**: TypeScript, Angular 19+ (Signals), HTML5 Custom Web Components
+* **Message Brokers**: Apache Kafka, RabbitMQ (AMQP)
+* **Observability**: OpenTelemetry (OTLP), Grafana LGTM (Loki, Mimir, Tempo), ECS Structured Logging, Mailpit
 * **DevOps**: Docker, Docker Compose

@@ -71,7 +71,7 @@
   `curl.exe -s http://localhost:9090/outbound-connectors/rest/agnostic/connection-status-messages | ConvertFrom-Json`
 
 
- ## Day 5 — Application Skeleton (Full-Stack Setup)
+## Day 5 — Application Skeleton (Full-Stack Setup)
 
 ### 1. Αρχιτεκτονική Επισκόπηση & Ροή Δεδομένων
 
@@ -184,7 +184,7 @@
 * **Server-Sent Events (SSE):**
   * Πρωτόκολλο μονόδρομης ροής δεδομένων (HTTP streaming με MIME type `text/event-stream`). Ο server διατηρεί τη σύνδεση ανοιχτή και προωθεί γεγονότα σε πραγματικό χρόνο χωρίς να απαιτείται συνεχές polling.
 * **Reactive WebClient & Flux:**
-  * Ο μη-μπλοκάρον (non-blocking) HTTP client του Spring WebFlux. Το `Flux` αντιπροσωπεύει έναν ασύγχρονο κυλιόμενο διάδρομο δεδομένων (0..N στοιχεία) που διαβάζει τα μηνύματα του EDDIE χωρίς να παγώνει threads.
+  * Ο μη-μπλοκάρον (non-blocking) HTTP client του Spring WebFlux. Το `Flux` αντιπροσωπεύει μια ασύγχρονη ροή δεδομένων (0..N στοιχεία) που διαβάζει τα μηνύματα του EDDIE χωρίς να παγώνει threads.
 * **Java Records (`ConnectionStatusMessage.java`):**
   * Ειδικός τύπος κλάσης για αμετάβλητα δεδομένα (Immutable Data Carriers / DTOs). Αντικαθιστά δεκάδες γραμμές κλασικού boilerplate κώδικα (getters, constructors, `equals`, `hashCode`, `toString`).
 * **Entity & Spring Data JPA (`UserConnection.java` & `UserConnectionRepository.java`):**
@@ -301,4 +301,87 @@
 - [x] Αποθήκευση 24 ωριαίων μετρήσεων στον πίνακα `meter_reading` της PostgreSQL (`tutorial`).
 - [x] Επιτυχής ανάκτηση της πιο πρόσφατης μέτρησης μέσω `GET /api/readings/latest` με έλεγχο ταυτότητας Keycloak JWT.
 - [x] Προβολή της γραμμής `Latest reading on ...` κάτω από τη σύνδεση στο Angular UI (`http://localhost:4200`).
+- [x] Version Control: Αποθήκευση και συγχρονισμός όλων των αλλαγών της ημέρας στο GitHub.
+
+---
+
+## Day 9 — Observability & Logging (Παρατηρησιμότητα, Καταγραφή & Ειδοποιήσεις)
+
+*(Σημείωση: Το Day 8 δεν έχει δημοσιευτεί ακόμα στο επίσημο repository του EDDIE tutorial, επομένως η υλοποίηση συνεχίζει απευθείας με το Day 9 χωρίς καμία ασυμβατότητα.)*
+
+### 1. Τι πετύχαμε σήμερα (Checkpoints):
+- Προσθέσαμε το **Grafana LGTM stack** (`grafana/otel-lgtm`) στο Docker Compose για συλλογή και προβολή logs, metrics και traces.
+- Ενεργοποιήσαμε το **OpenTelemetry SDK** και το **Structured Logging (ECS)** στο EDDIE μέσω του αρχείου `.env`.
+- Επιβεβαιώσαμε τη ροή live logs της υπηρεσίας `EDDIE` μέσα από το **Grafana Drilldown (Loki)**.
+- Προσθέσαμε το container **Mailpit** (`axllent/mailpit`) ως τοπικό SMTP mail server + web inbox (`http://localhost:8025`) για ασφαλή δοκιμή email ειδοποιήσεων χωρίς έκθεση προσωπικών credentials.
+- Δημιουργήσαμε **Contact Point (`Mailpit Email`)** και **Alert Rule (`EDDIE Simulation Running`)** με LogQL query στο Loki, και επιβεβαιώσαμε την αυτόματη αποστολή alert email (`[FIRING:1] EDDIE Simulation Running Alerts`) κατά την εκτέλεση σεναρίου στον Simulation connector.
+
+---
+
+### 2. Αρχιτεκτονική Επισκόπηση & Ροή Δεδομένων
+
+```text
+[ EDDIE Framework Service ] (port 8080/9090)
+       │
+       │ 1. Structured Logs (ECS), Metrics & Traces μέσω OTLP (HTTP/Protobuf)
+       ▼    προς http://lgtm:4318
+[ Grafana LGTM Container ] (port 3000)
+       ├─► OpenTelemetry Collector (λήψη τηλεμετρίας στη θύρα 4318)
+       ├─► Loki (Logs) / Mimir (Metrics) / Tempo (Traces)
+       └─► Grafana UI & Alerting Engine (έλεγχος LogQL query κάθε 1m)
+              │
+              │ 2. Εντοπισμός log "Running scenario" -> Alert State: Firing
+              │ 3. Αποστολή SMTP email προς mailpit:1025
+              ▼
+[ Mailpit Container ] (Web Inbox: port 8025, Internal SMTP: port 1025)
+       └─► Προβολή του email alert: [FIRING:1] EDDIE Simulation Running Alerts
+```
+
+---
+
+### 3. Βασικές Έννοιες & Θεωρία (Observability, OpenTelemetry & Alerting)
+
+* **Observability (Παρατηρησιμότητα):**
+  * Οι 3 πυλώνες παρακολούθησης ενός κατανεμημένου συστήματος: **Logs** (καταγραφές συμβάντων), **Metrics** (αριθμητικές μετρήσεις απόδοσης) και **Traces** (ιχνηλάτηση της διαδρομής ενός αιτήματος).
+* **OpenTelemetry (OTel) & OTLP:**
+  * Ανοιχτό πρότυπο συλλογής και μεταφοράς τηλεμετρίας ανεξάρτητο από εργαλείο/πάροχο. Το EDDIE εξάγει δεδομένα μέσω **OTLP (`http/protobuf`)** στη θύρα `4318` του Collector.
+* **Grafana LGTM Stack:**
+  * Ενιαίο Docker image (`grafana/otel-lgtm`) που περιλαμβάνει προ-ρυθμισμένα: **O**penTelemetry Collector, **L**oki (Logs), **G**rafana (UI & Alerting), **T**empo (Traces) και **M**imir (Metrics).
+* **Structured Logging — ECS (Elastic Common Schema):**
+  * Καταγραφή logs σε τυποποιημένη δομή JSON αντί για απλό κείμενο (`LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs`), επιτρέποντας γρήγορη αναζήτηση και φιλτράρισμα βάσει πεδίων στο Loki.
+* **Alert Rule, Contact Point & LogQL:**
+  * **Contact Point:** Ο προορισμός ειδοποίησης (π.χ. Email μέσω SMTP).
+  * **Alert Rule:** Ο κανόνας περιοδικού ελέγχου (Evaluation Interval `1m`, Pending period `0s`). Επειδή το Grafana Alerting αξιολογεί αριθμητικές τιμές, το **LogQL** query ``count(rate({service_name="EDDIE"} |= `Running scenario` [$__auto]))`` (Type: `Range`) μετατρέπει την εμφάνιση του log σε αριθμό και ενεργοποιεί το alert όταν είναι `> 0`.
+* **Mailpit (Τοπικός SMTP Testing Server):**
+  * Ελαφρύς SMTP server (`mailpit:1025`) με web inbox (`http://localhost:8025`) που επιτρέπει την πλήρη δοκιμή email alerts σε τοπικό/dev περιβάλλον χωρίς προσωπικό Gmail App Password και χωρίς κίνδυνο διαρροής κωδικών στο Git.
+
+---
+
+### 4. Τεχνικά Βήματα Υλοποίησης
+
+#### Α. Υποδομή Docker (`docker-compose.yml`)
+* **`mailpit`:** Προσθήκη υπηρεσίας `axllent/mailpit:latest` με έκθεση της θύρας `8025:8025` (Web Inbox) και εσωτερική SMTP θύρα `1025`.
+* **`lgtm`:** Προσθήκη υπηρεσίας `grafana/otel-lgtm:latest` στη θύρα `3000:3000` με μεταβλητές SMTP (`GF_SMTP_ENABLED`, `GF_SMTP_HOST: "mailpit:1025"`, `GF_SMTP_FROM_ADDRESS`, `GF_SMTP_FROM_NAME`, `GF_SMTP_SKIP_VERIFY`).
+
+#### Β. Ρυθμίσεις EDDIE (`.env`)
+* Ενεργοποίηση OpenTelemetry & ECS logging:
+  * `OTEL_SDK_DISABLED=false`
+  * `OTEL_RESOURCE_ATTRIBUTES_DEPLOYMENT_ENVIRONMENT=dev`
+  * `OTEL_RESOURCE_ATTRIBUTES_SERVICE_NAME=EDDIE`
+  * `OTEL_RESOURCE_ATTRIBUTES_SERVICE_NAMESPACE=eddie.energy`
+  * `OTEL_EXPORTER_OTLP_ENDPOINT=http://lgtm:4318`
+  * `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`
+  * `LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs`
+
+#### Γ. Παραμετροποίηση Grafana (`http://localhost:3000`)
+* **Contact Point:** Δημιουργία `Mailpit Email` (Integration: `Email`, Address: `admin@eddie-tutorial.local`) και επαλήθευση με test notification.
+* **Alert Rule:** Δημιουργία `EDDIE Simulation Running` στο folder `Alerts` με Loki Range query ``count(rate({service_name="EDDIE"} |= `Running scenario` [$__auto]))``, συνθήκη `WHEN Last OF QUERY IS ABOVE 0`, Evaluation Group `Every Minute` (`1m`), Pending period `0s` και Contact Point `Mailpit Email`.
+
+---
+
+### 5. Επιβεβαίωση Checkpoints (Day 9)
+- [x] Εκκίνηση του Grafana LGTM stack (`http://localhost:3000`) και του Mailpit (`http://localhost:8025`).
+- [x] Ενεργοποίηση OpenTelemetry & ECS structured logging στο EDDIE και προβολή live logs στο Grafana Drilldown.
+- [x] Δημιουργία Contact Point (`Mailpit Email`) και custom Alert Rule (`EDDIE Simulation Running`) στο Grafana.
+- [x] Πυροδότηση του alert μέσω `Run Scenario` στον Simulation connector (`http://localhost:8080/demo`) και επιτυχής λήψη του email `[FIRING:1] EDDIE Simulation Running Alerts` στο Mailpit.
 - [x] Version Control: Αποθήκευση και συγχρονισμός όλων των αλλαγών της ημέρας στο GitHub.

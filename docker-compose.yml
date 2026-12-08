@@ -65,6 +65,34 @@ services:
       - ./keycloak.json:/opt/keycloak/data/import/realm.json:ro
     command: start-dev --import-realm 
 
+    # Τοπικός SMTP mail server + web inbox για λήψη των Grafana email alerts (http://localhost:8025)
+  mailpit:
+    # Επίσημο ελαφρύ Docker image του Mailpit
+    image: axllent/mailpit:latest
+    # Έκθεση της θύρας 8025 για το γραφικό περιβάλλον εισερχομένων (η SMTP θύρα 1025 μένει εσωτερικά στο Docker)
+    ports:
+      - "8025:8025"
+
+  # Υπηρεσία παρατηρησιμότητας (OpenTelemetry Collector + Loki, Grafana, Tempo, Mimir)
+  lgtm:
+    # Επίσημο all-in-one image της Grafana με προ-ρυθμισμένο το LGTM stack
+    image: grafana/otel-lgtm:latest
+    # Έκθεση της θύρας 3000 για πρόσβαση στο Grafana UI από τον browser (http://localhost:3000)
+    ports:
+      - "3000:3000"
+    # Ρυθμίσεις SMTP ώστε το Grafana να στέλνει email alerts μέσω του Mailpit
+    environment:
+      # Ενεργοποίηση αποστολής emails από το Grafana
+      GF_SMTP_ENABLED: "true"
+      # Διεύθυνση και SMTP θύρα του container mailpit στο εσωτερικό δίκτυο του Docker
+      GF_SMTP_HOST: "mailpit:1025"
+      # Email αποστολέα που θα φαίνεται στα εισερχόμενα alerts
+      GF_SMTP_FROM_ADDRESS: "alerts@eddie-tutorial.local"
+      # Όνομα αποστολέα που θα εμφανίζεται στο email
+      GF_SMTP_FROM_NAME: "Grafana Alerts"
+      # Παράκαμψη ελέγχου TLS πιστοποιητικού (κατάλληλο για τοπικό dev περιβάλλον με Mailpit)
+      GF_SMTP_SKIP_VERIFY: "true"
+       
 volumes:
   db-data:
   keycloak-data:
