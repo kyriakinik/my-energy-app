@@ -1,8 +1,12 @@
 import { Component, OnInit, signal, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { keycloak } from '../main';
+import { Chart } from './chart';
 
 @Component({
     selector: 'app-root',
+    standalone: true,
+    // Δηλώνουμε το Chart component για να μπορούμε να χρησιμοποιήσουμε το <app-chart /> στο app.html
+    imports: [Chart],
     schemas: [CUSTOM_ELEMENTS_SCHEMA],
     templateUrl: './app.html',
     styleUrl: './app.css',

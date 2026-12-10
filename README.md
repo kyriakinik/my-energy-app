@@ -23,6 +23,7 @@
 |  - Keycloak JS (OAuth2 / OIDC Login)                                     |
 |  - EDDIE Connect Button (<eddie-connect-button> Web Component)           |
 |  - Προβολή ενεργών συνδέσεων χρήστη & τελευταίας μέτρησης κατανάλωσης    |
+|  - Διαδραστικά γραφήματα χρονοσειρών (ApexCharts: φίλτρα, zoom, refresh) |
 +------------------------------------+-------------------------------------+
                                      |
                                      v
@@ -31,7 +32,7 @@
 |  - OAuth2 Resource Server (JWT verification μέσω Keycloak)               |
 |  - Reactive WebClient (SSE streaming: Status & CIM v1.04 VHDEnvelope)    |
 |  - Spring Data JPA (UserConnection & MeterReading persistence)           |
-|  - REST APIs (/api/me, /api/connections, /api/readings/latest)           |
+|  - REST APIs (/api/me, /api/connections, /api/readings[/latest])         |
 +------------------------------------+-------------------------------------+
                                      |
                                      v
@@ -77,6 +78,9 @@
   - Προσθήκη της επίσημης βιβλιοθήκης **`energy.eddie:cim:3.8.0`** στο `build.gradle`.
   - Μετάβαση από Raw Data σε τυποποιημένο **CIM v1.04** (`VHDEnvelope`) στο `EddieRestClient` (`/cim_1_04/validated-historical-data-md`) και στο `MeterReadingService` (`TimeSeries → Periods → Points`).
   - Αφαίρεση custom raw DTOs (`RawDataMessage`, `SimulationMeterReading`), καθιστώντας την εφαρμογή συμβατή με οποιονδήποτε ευρωπαϊκό region connector.
+- [x] **Day 12 — Time-Series Visualization**:
+  - Προσθήκη native PostgreSQL aggregation query (`date_bin`, `SUM`, `jsonb`) στο `MeterReadingRepository` και έκθεση του endpoint `GET /api/readings` (`from`, `to`, `interval`).
+  - Ενσωμάτωση **ApexCharts** (`apexcharts`, `ng-apexcharts`) στο Angular frontend με νέο standalone component `Chart` (`<app-chart />`), Angular Signals (Angular 22), φίλτρα **From / To / Interval**, zoom και αυτόματη ανανέωση ανά 10 δευτερόλεπτα.
 
 ---
 
@@ -115,7 +119,7 @@ npm start
 * **Data Space Protocols**: EDDIE Framework, IEC Common Information Model (CIM v1.04 / `energy.eddie:cim`)
 * **Security & Auth**: OAuth 2.0, OpenID Connect (OIDC), JWT, Keycloak
 * **Backend**: Java 21, Spring Boot 4, Spring Security, Spring Data JPA, Reactive WebClient, Hibernate, PostgreSQL
-* **Frontend**: TypeScript, Angular 19+ (Signals), HTML5 Custom Web Components
+* **Frontend**: TypeScript, Angular 22 (Signals), ApexCharts (`ng-apexcharts`), HTML5 Custom Web Components
 * **Message Brokers**: Apache Kafka, RabbitMQ (AMQP)
 * **Observability**: OpenTelemetry (OTLP), Grafana LGTM (Loki, Mimir, Tempo), ECS Structured Logging, Mailpit
 * **DevOps**: Docker, Docker Compose

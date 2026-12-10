@@ -458,3 +458,78 @@
 - [x] Διαγραφή των παλιών αρχείων `RawDataMessage.java` και `SimulationMeterReading.java`.
 - [x] Εκτέλεση νέας ροής στον Simulation connector και επιβεβαίωση εμφάνισης της νέας σύνδεσης (`FULFILLED`) και της μέτρησης (`Latest reading on ...`) στο Angular UI χωρίς σφάλματα.
 - [x] Version Control: Αποθήκευση και συγχρονισμός όλων των αλλαγών της ημέρας στο GitHub.
+
+---
+
+## Day 12 — Time-Series Visualization (Οπτικοποίηση Χρονοσειρών Κατανάλωσης με ApexCharts)
+
+### 1. Τι πετύχαμε σήμερα (Checkpoints):
+- Προσθέσαμε native PostgreSQL aggregation query (`findByUserId`) στο `MeterReadingRepository` που φιλτράρει, ομαδοποιεί ανά χρονικό διάστημα (`date_bin`) και επιστρέφει έτοιμο JSON (`jsonb`) για το γράφημα.
+- Εκθέσαμε το νέο REST endpoint `GET /api/readings` μέσω των `MeterReadingService` και `MeterReadingController` με παραμέτρους `from`, `to` και `interval`.
+- Εγκαταστήσαμε τις βιβλιοθήκες `apexcharts` και `ng-apexcharts` στο Angular frontend.
+- Δημιουργήσαμε το νέο standalone component `Chart` (`chart.ts` & `chart.html`) με φίλτρα **From**, **To**, **Interval**, zoom στον άξονα X, αυτόματη ανανέωση κάθε 10 δευτερόλεπτα και **Angular Signals** για άμεση ενημέρωση στο Angular 22.
+- Ενσωματώσαμε το `<app-chart />` στην κεντρική σελίδα (`app.ts` & `app.html`) και επιβεβαιώσαμε τη ζωντανή λειτουργία στον browser.
+
+---
+
+### 2. Αρχιτεκτονική Επισκόπηση & Ροή Δεδομένων
+
+```text
+[ Angular Frontend ] (port 4200 - Component: <app-chart />)
+       │  - Φίλτρα: From, To, Interval (5s / 1m / 15m / 1h / 1d)
+       │  - Auto-refresh κάθε 10" + κλήση σε κάθε αλλαγή φίλτρου
+       │
+       │ 1. HTTP GET /api/readings?from=...&to=...&interval=... (Bearer JWT)
+       ▼
+[ Spring Boot Backend ] (port 8082)
+       │  - MeterReadingController.readings(): εξάγει userId από JWT & παραμέτρους URL
+       │  - MeterReadingService.findByUserId(): προωθεί στο Repository
+       │  - MeterReadingRepository.findByUserId(): Native SQL query
+       ▼
+[ PostgreSQL Database ] (port 5432 - DB: tutorial, Table: meter_reading)
+       │  - CTEs: filtered -> bucketed (date_bin) -> aggregated (SUM) -> grouped (jsonb)
+       │  - Επιστρέφει έτοιμο JSON String: [{"name": "<permissionId>", "data": [[ts, total], ...]}]
+       ▼
+[ Angular Frontend (<apx-chart />) ]
+       └─▶ Ενημέρωση signal series() -> σχεδίαση γραμμικού γραφήματος (Wh) με zoom & tooltips
+```
+
+---
+
+### 3. Βασικές Έννοιες & Θεωρία
+
+* **Aggregation στη Βάση vs στον Browser:**
+  * Αντί να μεταφέρονται όλες οι ακατέργαστες εγγραφές από την PostgreSQL στο Angular και να ομαδοποιούνται στον browser, η ομαδοποίηση γίνεται απευθείας στην PostgreSQL με `date_bin(...)` και `SUM(quantity)`. Έτσι μειώνεται ο όγκος δεδομένων δικτύου και το frontend λαμβάνει έτοιμο JSON σε ένα μόνο αίτημα.
+* **PostgreSQL `date_bin` & `jsonb`:**
+  * Η συνάρτηση `date_bin` ομαδοποιεί timestamps σε σταθερά χρονικά διαστήματα (`5 seconds`, `1 minute`, `15 minutes`, `1 hour`, `1 day`).
+  * Οι `jsonb_build_object` / `jsonb_agg` / `COALESCE(..., '[]'::jsonb)` συνθέτουν το JSON ακριβώς στη δομή series που απαιτεί το ApexCharts.
+* **`produces = MediaType.APPLICATION_JSON_VALUE`:**
+  * Επειδή ο Controller επιστρέφει `String` (που περιέχει ήδη έτοιμο JSON από τη βάση), αυτή η ρύθμιση ορίζει το HTTP header `Content-Type: application/json` ώστε το frontend να το διαβάσει σωστά με `response.json()`.
+* **ApexCharts & `ng-apexcharts`:**
+  * Το `apexcharts` σχεδιάζει διαδραστικά γραφήματα (άξονες ημερομηνίας/Wh, zoom, tooltips), ενώ το `ng-apexcharts` παρέχει το Angular component `<apx-chart />`.
+* **Angular 22 Zoneless & Signals (`signal`):**
+  * Στο Angular 22 (χωρίς `zone.js`), οι απλές μεταβλητές δεν προκαλούν αυτόματη επανασχεδίαση της οθόνης μετά από ασύγχρονα `fetch` ή `setInterval`. Μετατρέποντας τα `loading`, `error` και `series` σε `signal(...)`, η οθόνη ενημερώνεται άμεσα σε κάθε αλλαγή φίλτρου και σε κάθε αυτόματη ανανέωση.
+
+---
+
+### 4. Τεχνικά Βήματα Υλοποίησης
+
+#### Α. Backend (`backend/src/main/java/energy/eddie/tutorial/backend/`)
+* **`MeterReadingRepository.java`:** Προσθήκη της `findByUserId(userId, from, to, interval)` με native PostgreSQL query (`WITH filtered, bucketed, aggregated, grouped`) που επιστρέφει JSON `String`.
+* **`MeterReadingService.java`:** Προσθήκη της `findByUserId(String userId, Instant from, Instant to, String interval)` που καλεί το repository.
+* **`MeterReadingController.java`:** Προσθήκη του endpoint `@GetMapping(value = "/api/readings", produces = MediaType.APPLICATION_JSON_VALUE)` με `@AuthenticationPrincipal Jwt jwt` και `@RequestParam` (`from`, `to` με `@DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)`, `interval` με προεπιλογή `"1 hour"`).
+
+#### Β. Frontend (`frontend/`)
+* **Dependencies (`package.json`):** Εγκατάσταση με `npm install apexcharts ng-apexcharts`.
+* **`src/app/chart.ts`:** Δημιουργία standalone component `Chart` (`selector: 'app-chart'`) με ρυθμίσεις ApexCharts (`line`, zoom στον άξονα X, `datetime`, `Wh`, tooltips), signals `loading`, `error`, `series`, αρχικό διάστημα 7 ημερών (`ngOnInit`), αυτόματη ανανέωση ανά 10 δευτερόλεπτα (`setInterval`) και `loadReadings()`.
+* **`src/app/chart.html`:** Προσθήκη ελέγχων **From**, **To** (`datetime-local`) και **Interval** (`<select>`) με `[(ngModel)]` και `(change)="loadReadings()"`, μηνυμάτων φόρτωσης/σφάλματος και του `<apx-chart />`.
+* **`src/app/app.ts` & `src/app/app.html`:** Εισαγωγή του `Chart` στα `imports` του `App` και προσθήκη του `<app-chart />` στην κορυφή της σελίδας.
+
+---
+
+### 5. Επιβεβαίωση Checkpoints (Day 12)
+- [x] Το Backend επιστρέφει συγκεντρωτικές μετρήσεις έτοιμες για γράφημα σε ένα αίτημα (`GET /api/readings`).
+- [x] Το Frontend εμφανίζει καμπύλες κατανάλωσης ανά άδεια (`permissionId`) με ApexCharts.
+- [x] Ο χρήστης μπορεί να αλλάζει **From**, **To** και **Interval** με άμεση ανανέωση του γραφήματος χωρίς manual refresh.
+- [x] Το γράφημα υποστηρίζει zoom και αυτόματη ανανέωση κάθε 10 δευτερόλεπτα.
+- [x] Version Control: Αποθήκευση και συγχρονισμός όλων των αλλαγών της ημέρας στο GitHub.
