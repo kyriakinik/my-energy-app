@@ -24,3 +24,7 @@ backend/bin/
 *.log
 
 tutorial/
+
+# Local presentation & cheatsheet
+presentation.pptx
+cheatsheet.pdf
